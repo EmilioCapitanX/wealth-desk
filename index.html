@@ -34,13 +34,15 @@
     backdrop-filter:saturate(180%) blur(12px);
     -webkit-backdrop-filter:saturate(180%) blur(12px);
     border-bottom:1px solid #0f1923;
-    padding:calc(14px + env(safe-area-inset-top)) 20px 14px;
-    display:flex; justify-content:space-between; align-items:center; gap:10px;
+    padding:calc(12px + env(safe-area-inset-top)) 16px 12px;
+    display:flex; flex-direction:column; align-items:stretch; gap:10px;
   }
   .logo { font-family:'Syne',sans-serif; font-size:18px; font-weight:800; letter-spacing:-.5px; }
   .logo span { color:#00D4AA; }
   .logo-sub { color:#2a3a52; font-size:9px; font-family:'DM Mono',monospace; margin-top:1px; }
-  .header-right { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+  .header-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .header-right .refresh-btn { flex:1; min-width:44px; text-align:center; padding:8px 6px; }
+  .header-right .status-dot { flex:0 0 auto; }
 
   .main { padding:18px 16px; max-width:640px; margin:0 auto; }
 
