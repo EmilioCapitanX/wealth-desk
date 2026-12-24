@@ -1176,6 +1176,12 @@ function refreshAll() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Header buttons must be wired on BOTH paths (saved key or the gate),
+  // so attach them BEFORE the early return below. Otherwise, once a key is
+  // saved the app skips straight to openApp() and the buttons stay dead.
+  document.getElementById('refreshBtn').addEventListener('click', refreshAll);
+  wireImport();
+
   const saved = localStorage.getItem('wd2_finnhub');
   if (saved) { FINNHUB_KEY=saved; openApp(); return; }
 
@@ -1188,8 +1194,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('finnhubInput').addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('gateBtn').click(); });
   document.getElementById('gateSkip').addEventListener('click', () => { FINNHUB_KEY=''; openApp(); });
-  document.getElementById('refreshBtn').addEventListener('click', refreshAll);
-  wireImport();
 });
 
 function wireImport() {
