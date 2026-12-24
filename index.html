@@ -34,7 +34,7 @@
     backdrop-filter:saturate(180%) blur(12px);
     -webkit-backdrop-filter:saturate(180%) blur(12px);
     border-bottom:1px solid #0f1923;
-    padding:14px 20px;
+    padding:calc(14px + env(safe-area-inset-top)) 20px 14px;
     display:flex; justify-content:space-between; align-items:center; gap:10px;
   }
   .logo { font-family:'Syne',sans-serif; font-size:18px; font-weight:800; letter-spacing:-.5px; }
