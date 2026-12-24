@@ -267,9 +267,10 @@
     </div>
     <div class="header-right">
       <span class="status-dot" id="rateStatus"></span>
-      <button class="refresh-btn" id="exportBtn">⬇ save</button>
-      <button class="refresh-btn" id="importBtn">⇅ import</button>
-      <button class="refresh-btn" id="refreshBtn">↻</button>
+      <button class="refresh-btn" id="curBtn" title="Display currency">EUR</button>
+      <button class="refresh-btn" id="exportBtn" title="Backup / export">⬇</button>
+      <button class="refresh-btn" id="importBtn" title="Import JSON">⇅</button>
+      <button class="refresh-btn" id="refreshBtn" title="Refresh prices">↻</button>
     </div>
   </header>
 
@@ -308,7 +309,7 @@
         <div class="col-h" style="width:72px">TICKER</div>
         <div class="col-h" style="width:62px">SHARES</div>
         <div class="col-h" style="width:70px">AVG $</div>
-        <div class="col-h" style="flex:1">VALUE (EUR)</div>
+        <div class="col-h val-cur-h" style="flex:1">VALUE (EUR)</div>
       </div>
       <div id="brokerRows"></div>
       <button class="add-btn" onclick="addRow('broker')" style="--accent:#00D4AA;--accent-border:#00D4AA44">+ add stock</button>
@@ -329,7 +330,7 @@
         <div class="col-h" style="width:72px">COIN</div>
         <div class="col-h" style="width:62px">AMOUNT</div>
         <div class="col-h" style="width:70px">AVG $</div>
-        <div class="col-h" style="flex:1">VALUE (EUR)</div>
+        <div class="col-h val-cur-h" style="flex:1">VALUE (EUR)</div>
       </div>
       <div id="cryptoRows"></div>
       <button class="add-btn" onclick="addRow('crypto')" style="--accent:#F7931A;--accent-border:#F7931A44">+ add coin</button>
@@ -351,7 +352,7 @@
         <div class="col-h" style="flex:1">BANK</div>
         <div class="col-h" style="width:74px">CUR</div>
         <div class="col-h" style="width:84px">AMOUNT</div>
-        <div class="col-h" style="width:84px">EUR</div>
+        <div class="col-h" style="width:84px" id="liqCurH">EUR</div>
       </div>
       <div id="liquidityRows"></div>
       <button class="add-btn" onclick="addLiquidity()" style="--accent:#4A9EFF;--accent-border:#4A9EFF44">+ add account</button>
@@ -390,7 +391,7 @@
     <div class="breakdown fade fade6" id="breakdown" style="display:none">
       <div class="breakdown-head">HOLDINGS DETAIL</div>
       <table>
-        <thead><tr><th>Asset</th><th>Qty</th><th>Price USD</th><th>Avg USD</th><th>Value EUR</th><th>P/L EUR</th><th>P/L %</th><th>%</th></tr></thead>
+        <thead><tr><th>Asset</th><th>Qty</th><th>Price USD</th><th>Avg USD</th><th id="bdValH">Value EUR</th><th id="bdPlH">P/L EUR</th><th>P/L %</th><th>%</th></tr></thead>
         <tbody id="breakdownBody"></tbody>
       </table>
     </div>
@@ -405,6 +406,14 @@ const MOCK_RATES = { USD:0.922, MXN:0.0476, GBP:1.17, EUR:1, CHF:1.06, JPY:0.006
 let rates = { ...MOCK_RATES };  // value = how many EUR per 1 unit of currency
 let ratesLive = false;
 let FINNHUB_KEY = '';
+
+// Display currency: all math stays in EUR internally; we convert only when formatting.
+const DISPLAY_CURRENCIES = ['EUR','USD','MXN'];
+const CUR_LOCALE = { EUR:'es-ES', USD:'en-US', MXN:'es-MX' };
+let displayCur = (() => {
+  try { const c = localStorage.getItem('wd3_cur'); return DISPLAY_CURRENCIES.includes(c) ? c : 'EUR'; }
+  catch(e) { return 'EUR'; }
+})();
 
 const CURRENCIES = ['EUR','USD','MXN','GBP','CHF','JPY','CAD','AUD','CNY','BRL','ARS'];
 
@@ -505,10 +514,24 @@ function load() {
     if (oldSpain)  liquidity.push({id:idCtr++, bank:'BBVA España', currency:'EUR', amount:oldSpain});
     if (oldMexico) liquidity.push({id:idCtr++, bank:'Banco México', currency:'MXN', amount:oldMexico});
   }
+
+  // Tidy up: drop rows left blank or zeroed in earlier sessions (e.g. old
+  // 0-share duplicates). Only runs on load, so it never removes a row you're
+  // actively typing into. openApp() re-adds one empty row if a card ends up bare.
+  const hasShares = h => h.ticker && h.ticker.trim() && parseFloat(h.shares) > 0;
+  brokerHoldings = brokerHoldings.filter(hasShares);
+  cryptoHoldings = cryptoHoldings.filter(hasShares);
+  liquidity = liquidity.filter(l => (l.bank && l.bank.trim()) || parseFloat(l.amount) > 0);
 }
 
 // ── Formatting ─────────────────────────────────────────────────────────────
-const fmtEUR = n => new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
+// Takes an amount already in EUR and formats it in the active display currency.
+const fmtEUR = nEUR => {
+  const r = (rates[displayCur] != null ? rates[displayCur] : (MOCK_RATES[displayCur] || 1)); // EUR per 1 unit
+  const v = nEUR / r;
+  return new Intl.NumberFormat(CUR_LOCALE[displayCur] || 'es-ES',
+    { style:'currency', currency:displayCur, minimumFractionDigits:2, maximumFractionDigits:2 }).format(v);
+};
 const toEUR  = usd => usd * (rates.USD || MOCK_RATES.USD);  // USD → EUR
 const cur2EUR= (amt, cur) => amt * (rates[cur] != null ? rates[cur] : (MOCK_RATES[cur] || 1));
 
@@ -1107,6 +1130,23 @@ async function copyExport() {
                      : 'Could not copy automatically — long-press the text and Copy.';
 }
 
+// ── Display currency ─────────────────────────────────────────────────────────
+function updateCurLabels() {
+  document.querySelectorAll('.val-cur-h').forEach(e => e.textContent = 'VALUE (' + displayCur + ')');
+  const lq = document.getElementById('liqCurH'); if (lq) lq.textContent = displayCur;
+  const bv = document.getElementById('bdValH'); if (bv) bv.textContent = 'Value ' + displayCur;
+  const bp = document.getElementById('bdPlH'); if (bp) bp.textContent = 'P/L ' + displayCur;
+  const cb = document.getElementById('curBtn'); if (cb) cb.textContent = displayCur;
+  const ls = document.querySelector('.logo-sub'); if (ls) ls.textContent = 'Personal Net Worth · Base ' + displayCur;
+}
+function cycleCur() {
+  const i = DISPLAY_CURRENCIES.indexOf(displayCur);
+  displayCur = DISPLAY_CURRENCIES[(i + 1) % DISPLAY_CURRENCIES.length];
+  try { localStorage.setItem('wd3_cur', displayCur); } catch(e) {}
+  updateCurLabels();
+  renderCard('broker'); renderCard('crypto'); renderLiquidity(); recalc();
+}
+
 // ── Gate & Init ────────────────────────────────────────────────────────────
 function openApp() {
   document.getElementById('api-gate').style.display='none';
@@ -1115,6 +1155,7 @@ function openApp() {
   if (!brokerHoldings.length) brokerHoldings.push(makeHolding('broker'));
   if (!cryptoHoldings.length) cryptoHoldings.push(makeHolding('crypto'));
   if (!liquidity.length) liquidity.push(makeLiquidity());
+  updateCurLabels();
   renderCard('broker'); renderCard('crypto'); renderLiquidity();
   recalc();
   fetchRates().then(() => {
@@ -1155,6 +1196,7 @@ function wireImport() {
   document.getElementById('import-modal').addEventListener('click', e => {
     if (e.target.id === 'import-modal') closeImport();   // tap backdrop to close
   });
+  document.getElementById('curBtn').addEventListener('click', cycleCur);
   document.getElementById('exportBtn').addEventListener('click', openExport);
   document.getElementById('exportClose').addEventListener('click', closeExport);
   document.getElementById('exportCopy').addEventListener('click', copyExport);
