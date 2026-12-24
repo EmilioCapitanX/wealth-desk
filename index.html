@@ -194,6 +194,18 @@
   .gate-err  { color:#ff4d6d; font-size:11px; font-family:'DM Mono',monospace; display:none; }
 
   .status-dot { font-size:9px; font-family:'DM Mono',monospace; color:#2a3a52; white-space:nowrap; }
+
+  /* import modal */
+  #import-modal { position:fixed; inset:0; background:rgba(6,10,15,.88); z-index:200; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .imp-sheet { width:100%; max-width:460px; background:#0d1117; border:1px solid #1a2332; border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:12px; max-height:90dvh; }
+  .imp-title { font-family:'Syne',sans-serif; font-size:18px; font-weight:800; }
+  .imp-desc  { color:#4a5568; font-size:11px; font-family:'DM Mono',monospace; line-height:1.6; }
+  .imp-area  { width:100%; min-height:200px; resize:vertical; background:#080d13; border:1px solid #1a2332; border-radius:10px; color:#e2e8f0; font-family:'DM Mono',monospace; font-size:12px; line-height:1.5; padding:12px; outline:none; -webkit-appearance:none; }
+  .imp-area:focus { border-color:#00D4AA; }
+  .imp-err   { color:#ff4d6d; font-size:11px; font-family:'DM Mono',monospace; min-height:14px; }
+  .imp-err.ok { color:#00D4AA; }
+  .imp-btns  { display:flex; gap:10px; }
+  .imp-btns .gate-btn, .imp-btns .gate-skip { flex:1; max-width:none; }
 </style>
 </head>
 <body>
@@ -214,6 +226,24 @@
   <div class="gate-note">Key saved in your browser. You won't be asked again.<br>Crypto &amp; FX always work without a key.</div>
 </div>
 
+<!-- IMPORT MODAL -->
+<div id="import-modal" style="display:none">
+  <div class="imp-sheet">
+    <div class="imp-title">Import portfolio JSON</div>
+    <div class="imp-desc">Paste the JSON your agent exported. Sections you include replace that card; sections you leave out are kept as they are.</div>
+    <textarea class="imp-area" id="importArea" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder='{
+  "broker":    [{ "ticker":"AAPL", "shares":10,  "avg":150 }],
+  "crypto":    [{ "ticker":"BTC",  "shares":0.5, "avg":40000 }],
+  "liquidity": [{ "bank":"BBVA", "currency":"EUR", "amount":5000 }]
+}'></textarea>
+    <div class="imp-err" id="importErr"></div>
+    <div class="imp-btns">
+      <button class="gate-skip" id="importCancel" style="margin:0">Cancel</button>
+      <button class="gate-btn" id="importDo" style="margin:0">Import</button>
+    </div>
+  </div>
+</div>
+
 <!-- MAIN APP -->
 <div id="app" style="display:none">
   <header class="fade fade1">
@@ -223,6 +253,7 @@
     </div>
     <div class="header-right">
       <span class="status-dot" id="rateStatus"></span>
+      <button class="refresh-btn" id="importBtn">⇅ import</button>
       <button class="refresh-btn" id="refreshBtn">↻ refresh</button>
     </div>
   </header>
@@ -387,28 +418,78 @@ function makeLiquidity() {
 // ── Persistence ────────────────────────────────────────────────────────────
 function save() {
   try {
+    // Guard: never let an all-empty in-memory state overwrite a real saved set.
+    // (A mid-load error or a transient wipe would otherwise be made permanent.)
+    const empty = !brokerHoldings.length && !cryptoHoldings.length && !liquidity.length;
+    if (empty && localStorage.getItem('wd3_broker') != null) return;
+
+    // Keep a rolling backup so a bad write is always recoverable.
+    const prev = localStorage.getItem('wd3_backup');
+    if (prev) localStorage.setItem('wd3_backup_prev', prev);
+    localStorage.setItem('wd3_backup', JSON.stringify({
+      brokerHoldings, cryptoHoldings, liquidity, t: Date.now()
+    }));
+
     localStorage.setItem('wd3_broker',    JSON.stringify(brokerHoldings));
     localStorage.setItem('wd3_crypto',    JSON.stringify(cryptoHoldings));
     localStorage.setItem('wd3_liquidity', JSON.stringify(liquidity));
   } catch(e) {}
 }
 function load() {
-  try {
-    const b = localStorage.getItem('wd3_broker');
-    const c = localStorage.getItem('wd3_crypto');
-    const l = localStorage.getItem('wd3_liquidity');
-    if (b) brokerHoldings = JSON.parse(b).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
-    if (c) cryptoHoldings = JSON.parse(c).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
-    if (l) liquidity = JSON.parse(l);
+  // Parse each key independently: one corrupt key must not blank the others.
+  const parseKey = (key) => {
+    try {
+      const v = localStorage.getItem(key);
+      const arr = v ? JSON.parse(v) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch(e) { console.warn('wealthdesk: could not parse', key, e); return null; }
+  };
 
-    // Migrate old fixed banks if present
-    const oldSpain  = parseFloat(localStorage.getItem('wd2_spain')  || 0) || 0;
-    const oldMexico = parseFloat(localStorage.getItem('wd2_mexico') || 0) || 0;
-    if (!l && (oldSpain || oldMexico)) {
-      if (oldSpain)  liquidity.push({id:idCtr++, bank:'BBVA España', currency:'EUR', amount:oldSpain});
-      if (oldMexico) liquidity.push({id:idCtr++, bank:'Banco México', currency:'MXN', amount:oldMexico});
-    }
-  } catch(e) {}
+  const b = parseKey('wd3_broker');
+  const c = parseKey('wd3_crypto');
+  const l = parseKey('wd3_liquidity');
+
+  // If every key failed to parse, fall back to the last good backup.
+  if (b === null && c === null && l === null) {
+    try {
+      const bk = JSON.parse(localStorage.getItem('wd3_backup') || localStorage.getItem('wd3_backup_prev') || 'null');
+      if (bk) {
+        brokerHoldings = (bk.brokerHoldings||[]).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
+        cryptoHoldings = (bk.cryptoHoldings||[]).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
+        liquidity      = bk.liquidity||[];
+      }
+    } catch(e) {}
+  } else {
+    brokerHoldings = (b||[]).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
+    cryptoHoldings = (c||[]).map(h=>({avg:'',...h,status:'idle',priceUSD:null}));
+    liquidity      = l||[];
+  }
+
+  // CRITICAL: never hand out an id that already exists in the loaded data,
+  // otherwise "+ add" collides with a stored row and deleting/editing one
+  // silently hits several. (This was the main cause of vanishing positions.)
+  const ids = [...brokerHoldings, ...cryptoHoldings, ...liquidity]
+    .map(x => parseInt(x.id, 10)).filter(n => !isNaN(n));
+  idCtr = (ids.length ? Math.max(...ids) : 0) + 1;
+
+  // Re-stamp any rows that lack a usable id, then dedupe any ids that
+  // collided in already-saved data (from the old counter-reset bug).
+  const seen = new Set();
+  [...brokerHoldings, ...cryptoHoldings, ...liquidity].forEach(x => {
+    const n = parseInt(x.id, 10);
+    if (isNaN(n) || seen.has(n)) x.id = idCtr++;
+    else x.id = n;
+    seen.add(x.id);
+  });
+
+  // Migrate old fixed banks if present (fresh ids, after idCtr is set).
+  const hadLiq = localStorage.getItem('wd3_liquidity') != null;
+  const oldSpain  = parseFloat(localStorage.getItem('wd2_spain')  || 0) || 0;
+  const oldMexico = parseFloat(localStorage.getItem('wd2_mexico') || 0) || 0;
+  if (!hadLiq && (oldSpain || oldMexico)) {
+    if (oldSpain)  liquidity.push({id:idCtr++, bank:'BBVA España', currency:'EUR', amount:oldSpain});
+    if (oldMexico) liquidity.push({id:idCtr++, bank:'Banco México', currency:'MXN', amount:oldMexico});
+  }
 }
 
 // ── Formatting ─────────────────────────────────────────────────────────────
@@ -925,6 +1006,66 @@ function renderDonut(sources, total) {
   });
 }
 
+// ── Import from agent (paste JSON) ───────────────────────────────────────────
+const num = v => (v === 0 || v) ? String(v) : '';
+function mapHoldings(arr, type) {
+  if (!Array.isArray(arr)) return null;               // section absent → keep existing
+  return arr.map(x => ({
+    id: idCtr++, type,
+    ticker: String(x.ticker ?? x.symbol ?? '').toUpperCase().trim(),
+    shares: num(x.shares ?? x.quantity ?? x.qty ?? x.amount),
+    avg:    num(x.avg ?? x.avgPrice ?? x.cost ?? x.avg_cost),
+    priceUSD: null, name: '', status: 'idle',
+  })).filter(h => h.ticker);
+}
+function mapLiquidity(arr) {
+  if (!Array.isArray(arr)) return null;
+  return arr.map(x => ({
+    id: idCtr++,
+    bank: String(x.bank ?? x.name ?? x.account ?? '').trim(),
+    currency: String(x.currency ?? x.cur ?? 'EUR').toUpperCase().trim(),
+    amount: num(x.amount ?? x.balance ?? x.value),
+  })).filter(l => l.bank || parseFloat(l.amount) > 0);
+}
+
+// Accepts { broker, crypto, liquidity } OR { stocks, crypto, cash }.
+// Returns a human message; throws on invalid JSON.
+function applyImport(text) {
+  const data = JSON.parse(text);                      // throws → caught by caller
+  if (typeof data !== 'object' || data === null || Array.isArray(data))
+    throw new Error('Expected an object with broker / crypto / liquidity.');
+
+  const b = mapHoldings(data.broker ?? data.stocks ?? data.equities, 'broker');
+  const c = mapHoldings(data.crypto, 'crypto');
+  const l = mapLiquidity(data.liquidity ?? data.cash ?? data.banks);
+
+  if (b === null && c === null && l === null)
+    throw new Error('No broker, crypto or liquidity section found.');
+
+  if (b !== null) brokerHoldings = b;
+  if (c !== null) cryptoHoldings = c;
+  if (l !== null) liquidity      = l;
+
+  save();
+  renderCard('broker'); renderCard('crypto'); renderLiquidity(); recalc();
+  // re-price everything we just loaded
+  [...brokerHoldings, ...cryptoHoldings].filter(h=>h.ticker)
+    .forEach(h => { h.status='idle'; triggerFetch(h); });
+
+  const parts = [];
+  if (b !== null) parts.push(b.length + ' stock' + (b.length!==1?'s':''));
+  if (c !== null) parts.push(c.length + ' crypto');
+  if (l !== null) parts.push(l.length + ' account' + (l.length!==1?'s':''));
+  return 'Imported ' + parts.join(', ') + '. Fetching prices…';
+}
+
+function openImport() {
+  document.getElementById('importErr').textContent = '';
+  document.getElementById('importErr').className = 'imp-err';
+  document.getElementById('import-modal').style.display = '';
+}
+function closeImport() { document.getElementById('import-modal').style.display = 'none'; }
+
 // ── Gate & Init ────────────────────────────────────────────────────────────
 function openApp() {
   document.getElementById('api-gate').style.display='none';
@@ -964,7 +1105,31 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('finnhubInput').addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('gateBtn').click(); });
   document.getElementById('gateSkip').addEventListener('click', () => { FINNHUB_KEY=''; openApp(); });
   document.getElementById('refreshBtn').addEventListener('click', refreshAll);
+  wireImport();
 });
+
+function wireImport() {
+  document.getElementById('importBtn').addEventListener('click', openImport);
+  document.getElementById('importCancel').addEventListener('click', closeImport);
+  document.getElementById('import-modal').addEventListener('click', e => {
+    if (e.target.id === 'import-modal') closeImport();   // tap backdrop to close
+  });
+  document.getElementById('importDo').addEventListener('click', () => {
+    const errEl = document.getElementById('importErr');
+    const text  = document.getElementById('importArea').value.trim();
+    if (!text) { errEl.className='imp-err'; errEl.textContent='Paste some JSON first.'; return; }
+    try {
+      const msg = applyImport(text);
+      errEl.className = 'imp-err ok';
+      errEl.textContent = msg;
+      setTimeout(closeImport, 900);
+      document.getElementById('importArea').value = '';
+    } catch(e) {
+      errEl.className = 'imp-err';
+      errEl.textContent = 'Could not read that: ' + e.message;
+    }
+  });
+}
 </script>
 </body>
 </html>
