@@ -244,6 +244,20 @@
   </div>
 </div>
 
+<!-- EXPORT / BACKUP MODAL -->
+<div id="export-modal" style="display:none">
+  <div class="imp-sheet">
+    <div class="imp-title">Backup / export</div>
+    <div class="imp-desc">This is your current portfolio as JSON. Tap Copy, then paste it into Notes (or anywhere) to keep a backup. If the page ever forgets your data, paste it back via ⇅ import.</div>
+    <textarea class="imp-area" id="exportArea" spellcheck="false" readonly></textarea>
+    <div class="imp-err" id="exportMsg"></div>
+    <div class="imp-btns">
+      <button class="gate-skip" id="exportClose" style="margin:0">Close</button>
+      <button class="gate-btn" id="exportCopy" style="margin:0">Copy</button>
+    </div>
+  </div>
+</div>
+
 <!-- MAIN APP -->
 <div id="app" style="display:none">
   <header class="fade fade1">
@@ -253,8 +267,9 @@
     </div>
     <div class="header-right">
       <span class="status-dot" id="rateStatus"></span>
+      <button class="refresh-btn" id="exportBtn">⬇ save</button>
       <button class="refresh-btn" id="importBtn">⇅ import</button>
-      <button class="refresh-btn" id="refreshBtn">↻ refresh</button>
+      <button class="refresh-btn" id="refreshBtn">↻</button>
     </div>
   </header>
 
@@ -1066,6 +1081,32 @@ function openImport() {
 }
 function closeImport() { document.getElementById('import-modal').style.display = 'none'; }
 
+// Current portfolio as import-compatible JSON (round-trips through ⇅ import).
+function buildExport() {
+  const h = arr => arr.filter(x => x.ticker)
+    .map(x => ({ ticker: x.ticker, shares: x.shares, avg: x.avg }));
+  const l = liquidity.filter(x => x.bank || parseFloat(x.amount) > 0)
+    .map(x => ({ bank: x.bank, currency: x.currency, amount: x.amount }));
+  return JSON.stringify({ broker: h(brokerHoldings), crypto: h(cryptoHoldings), liquidity: l }, null, 2);
+}
+function openExport() {
+  document.getElementById('exportArea').value = buildExport();
+  const m = document.getElementById('exportMsg'); m.className = 'imp-err'; m.textContent = '';
+  document.getElementById('export-modal').style.display = '';
+}
+function closeExport() { document.getElementById('export-modal').style.display = 'none'; }
+async function copyExport() {
+  const ta = document.getElementById('exportArea');
+  ta.focus(); ta.select(); ta.setSelectionRange(0, 999999);
+  let ok = false;
+  try { await navigator.clipboard.writeText(ta.value); ok = true; }
+  catch(e) { try { ok = document.execCommand('copy'); } catch(_) {} }
+  const m = document.getElementById('exportMsg');
+  m.className = ok ? 'imp-err ok' : 'imp-err';
+  m.textContent = ok ? 'Copied — paste it into Notes to keep a backup.'
+                     : 'Could not copy automatically — long-press the text and Copy.';
+}
+
 // ── Gate & Init ────────────────────────────────────────────────────────────
 function openApp() {
   document.getElementById('api-gate').style.display='none';
@@ -1113,6 +1154,12 @@ function wireImport() {
   document.getElementById('importCancel').addEventListener('click', closeImport);
   document.getElementById('import-modal').addEventListener('click', e => {
     if (e.target.id === 'import-modal') closeImport();   // tap backdrop to close
+  });
+  document.getElementById('exportBtn').addEventListener('click', openExport);
+  document.getElementById('exportClose').addEventListener('click', closeExport);
+  document.getElementById('exportCopy').addEventListener('click', copyExport);
+  document.getElementById('export-modal').addEventListener('click', e => {
+    if (e.target.id === 'export-modal') closeExport();
   });
   document.getElementById('importDo').addEventListener('click', () => {
     const errEl = document.getElementById('importErr');
